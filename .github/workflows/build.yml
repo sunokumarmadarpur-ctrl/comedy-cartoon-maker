@@ -33,6 +33,7 @@ jobs:
         env:
           REEL_SCRIPT: ${{ github.event.client_payload.script }}
           REEL_HOOK: ${{ github.event.client_payload.hook }}
+          REEL_SCENES: ${{ github.event.client_payload.scenes }}
         run: |
           python make_comedy_reel.py
 
