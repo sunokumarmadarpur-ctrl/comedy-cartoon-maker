@@ -1,6 +1,7 @@
 import os
 import re
 import math
+import base64
 import asyncio
 import random
 import urllib.parse
@@ -15,12 +16,16 @@ import edge_tts
 from moviepy.editor import (
     AudioFileClip,
     ImageClip,
+    VideoClip,
     CompositeVideoClip,
     CompositeAudioClip,
     concatenate_videoclips,
     concatenate_audioclips,
 )
 from moviepy.audio.AudioClip import AudioArrayClip
+
+CF_ACCOUNT_ID = "673e04d697487a044459a4d3a30333d6"
+CF_API_TOKEN = "cfut_nCW8uixYk8yLOw9G8qMozhaGW2vIQ7tWqDJE3ZoN30ebac87"
 
 SCRIPT_TEXT = os.environ.get(
     "REEL_SCRIPT",
@@ -149,36 +154,85 @@ async def generate_story_voice(full_text):
     return all_timings, line_boundaries
 
 
+def save_and_enhance_image(raw_bytes, out_path):
+    with open(out_path, "wb") as f:
+        f.write(raw_bytes)
+    img = Image.open(out_path).convert("RGB")
+    img = img.resize((W, H), Image.LANCZOS)
+    img = ImageEnhance.Color(img).enhance(1.20)
+    img = ImageEnhance.Contrast(img).enhance(1.10)
+    img = ImageEnhance.Sharpness(img).enhance(1.12)
+    img.save(out_path, quality=95)
+    return out_path
+
+
 def generate_cartoon_scene_image(prompt_text, out_path, seed):
-    """हर सीन के लिए अलग-अलग रंगीन 2D कार्टून चित्र बनाता है (बिना किसी API Key के)"""
+    """Cloudflare Workers AI (Flux-1-Schnell + SDXL) से असली 2D कार्टून चित्र बनाता है"""
     full_prompt = (
         f"{prompt_text}, vibrant 2D flat vector cartoon animation frame, "
-        "expressive characters, rich detailed background, clean bold outlines, no text, no watermark"
+        "expressive funny Indian cartoon characters, rich detailed colorful background, "
+        "clean bold black outlines, Pixar and Disney 2D style, no text, no watermark"
     )
+
+    cf_headers = {
+        "Authorization": f"Bearer {CF_API_TOKEN}",
+        "Content-Type": "application/json",
+    }
+
+    # 1. प्राइमरी मॉडल: Cloudflare Flux-1-Schnell (बेहद तेज और साफ 2D कार्टून)
+    flux_url = f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}/ai/run/@cf/black-forest-labs/flux-1-schnell"
+    for attempt in range(2):
+        try:
+            res = requests.post(
+                flux_url,
+                headers=cf_headers,
+                json={"prompt": full_prompt, "steps": 6},
+                timeout=45,
+            )
+            if res.status_code == 200:
+                ctype = res.headers.get("Content-Type", "")
+                if "application/json" in ctype:
+                    data = res.json()
+                    b64_img = data.get("result", {}).get("image")
+                    if b64_img:
+                        img_bytes = base64.b64decode(b64_img)
+                        if len(img_bytes) > 10000:
+                            print(f"Scene generated via Cloudflare Flux-1-Schnell: {out_path}")
+                            return save_and_enhance_image(img_bytes, out_path)
+                elif len(res.content) > 10000:
+                    print(f"Scene generated via Cloudflare Flux binary: {out_path}")
+                    return save_and_enhance_image(res.content, out_path)
+            else:
+                print(f"Cloudflare Flux status {res.status_code}: {res.text[:200]}")
+        except Exception as e:
+            print(f"Cloudflare Flux attempt {attempt + 1} error: {e}")
+
+    # 2. बैकअप मॉडल: Cloudflare Stable Diffusion XL
+    sdxl_url = f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}/ai/run/@cf/stabilityai/stable-diffusion-xl-base-1.0"
+    try:
+        res = requests.post(
+            sdxl_url,
+            headers=cf_headers,
+            json={"prompt": full_prompt, "width": 768, "height": 1344},
+            timeout=50,
+        )
+        if res.status_code == 200 and len(res.content) > 10000:
+            print(f"Scene generated via Cloudflare SDXL: {out_path}")
+            return save_and_enhance_image(res.content, out_path)
+    except Exception as e:
+        print(f"Cloudflare SDXL error: {e}")
+
+    # 3. आखिरी बैकअप: Pollinations AI
     encoded = urllib.parse.quote(full_prompt)
-    urls = [
-        f"https://image.pollinations.ai/prompt/{encoded}?width=768&height=1344&seed={seed}&nologo=true&model=flux",
-        f"https://image.pollinations.ai/prompt/{encoded}?width=768&height=1344&seed={seed + 7}&nologo=true",
-    ]
+    poll_url = f"https://image.pollinations.ai/prompt/{encoded}?width=768&height=1344&seed={seed}&nologo=true"
+    try:
+        res = requests.get(poll_url, timeout=35)
+        if res.status_code == 200 and len(res.content) > 15000:
+            return save_and_enhance_image(res.content, out_path)
+    except Exception as e:
+        print(f"Pollinations fallback error: {e}")
 
-    for url in urls:
-        for attempt in range(2):
-            try:
-                res = requests.get(url, timeout=45)
-                if res.status_code == 200 and len(res.content) > 15000:
-                    with open(out_path, "wb") as f:
-                        f.write(res.content)
-                    # इमेज सही खुली है या नहीं चेक करना
-                    img = Image.open(out_path).convert("RGB")
-                    img = img.resize((W, H), Image.LANCZOS)
-                    img = ImageEnhance.Color(img).enhance(1.18)
-                    img = ImageEnhance.Contrast(img).enhance(1.08)
-                    img.save(out_path, quality=95)
-                    return out_path
-            except Exception as e:
-                print(f"Image fetch retry ({attempt + 1}): {e}")
-
-    # अगर कभी सर्वर व्यस्त हो तो रंगीन बैकअप सीन बनाएगा ताकि वीडियो कभी फेल न हो
+    # इमरजेंसी बैकअप
     fallback = Image.new("RGB", (W, H), (55, 115, 195))
     d = ImageDraw.Draw(fallback)
     d.rectangle([0, 1250, W, H], fill=(75, 165, 85))
@@ -188,13 +242,12 @@ def generate_cartoon_scene_image(prompt_text, out_path, seed):
 
 
 def animate_cartoon_scene(img_path, duration, scene_idx):
-    """हर कार्टून चित्र पर कैमरा ज़ूम, पैन और सीन बदलने पर कार्टून पॉप/शेक एनिमेशन लगाता है"""
+    """हर कार्टून चित्र पर स्मूथ कैमरा ज़ूम, पैन और सीन बदलने पर कार्टून बाउंस लगाता है"""
     base_img = Image.open(img_path).convert("RGB")
     mode = scene_idx % 4
 
     def make_frame(t):
         prog = min(max(t / max(duration, 0.01), 0.0), 1.0)
-        # हर सीन में अलग दिशा में कैमरा मूवमेंट
         if mode == 0:
             scale = 1.04 + 0.14 * prog
             pan_x, pan_y = 0, 0
@@ -210,7 +263,6 @@ def animate_cartoon_scene(img_path, duration, scene_idx):
             pan_x = int((0.5 - prog) * 90)
             pan_y = int(math.sin(prog * math.pi) * -25)
 
-        # सीन शुरू होते समय हल्का कार्टून बाउंस/शेक
         if t < 0.25 and scene_idx > 0:
             decay = 1.0 - (t / 0.25)
             scale += 0.08 * (decay ** 2)
@@ -227,7 +279,6 @@ def animate_cartoon_scene(img_path, duration, scene_idx):
         cropped = resized.crop((left, top, left + W, top + H))
         return np.array(cropped)
 
-    from moviepy.editor import VideoClip
     return VideoClip(make_frame, duration=duration).set_fps(24)
 
 
@@ -342,7 +393,6 @@ def build_video():
     voice_audio = AudioFileClip("voice.mp3")
     total_dur = voice_audio.duration + 0.5
 
-    # सीन प्रॉम्प्ट्स निकालना
     raw_scenes = [s.strip() for s in SCENES_TEXT.split("\n") if s.strip()]
     if not raw_scenes:
         raw_scenes = [
@@ -369,7 +419,6 @@ def build_video():
     cartoon_bg = concatenate_videoclips(scene_clips, method="compose")
     hook_banner = create_hook_banner(HOOK_TEXT, total_dur)
 
-    # 4-4 शब्दों के ग्रुप में हाइलाइटेड सबटाइटल्स
     groups = []
     curr = []
     for item in timings:
