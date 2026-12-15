@@ -30,31 +30,30 @@ CF_API_TOKEN = "cfut_nCW8uixYk8yLOw9G8qMozhaGW2vIQ7tWqDJE3ZoN30ebac87"
 
 SCRIPT_TEXT = os.environ.get(
     "REEL_SCRIPT",
-    "गांव के बस स्टॉप पर बाबू भैया सिर्फ ₹10 में गरमागरम पनीर बिरयानी बेचते थे। राजू ने हैरान होकर पूछा भाई ₹10 में तो आजकल चाय भी नहीं मिलती फिर तुम पनीर कैसे खिलाते हो। बाबू भैया मुस्कुराकर बोले अरे भाई जवान ग्राहकों को पनीर ढूंढने की कसरत करवाता हूं। लेकिन शाम को वही बिरयानी बड़े पनीर के साथ गांव की अकेली दादी को ₹10 में देकर आते थे। यह राज़ जानकर राजू की आंखें भर आईं और उसने बाबू भैया को गले लगा लिया!",
+    "दो पक्के कंजूस दोस्त होटल में खाना खाने गए। जब ₹500 का बिल आया तो पहला बोला अरे भाई आज तो मेरा व्रत है। दूसरा दोस्त हंसकर बोला भाई मैंने तो तेरे हिस्से का भी खा लिया अब ₹250 निकाल। वेटर भी सुनकर हंसने लगा और बोला साहब ऐसा दोस्त तो दुश्मन को भी न मिले!",
 ).strip()
 
 HOOK_TEXT = os.environ.get(
     "REEL_HOOK",
-    "₹10 में पनीर बिरयानी बेचने वाले का असली राज़!",
+    "₹500 के बिल पर दो कंजूस दोस्तों का गजब कारनामा!",
 ).strip()
 
 SCENES_TEXT = os.environ.get("REEL_SCENES", "").strip()
 
+# क्रिस्प 1080x1920 हाई-बिटरेट आउटपुट (Instagram Reels का सबसे शार्प स्टैंडर्ड)
 W, H = 1080, 1920
 
-# मल्टी-वॉइस पूल (कहानीकार + अलग-अलग किरदार)
 VOICE_PROFILES = {
-    "narrator": {"voice": "hi-IN-SwaraNeural", "rate": "-2%", "pitch": "-2Hz"},
-    "male_young": {"voice": "hi-IN-MadhurNeural", "rate": "+3%", "pitch": "+4Hz"},
-    "male_deep": {"voice": "hi-IN-MadhurNeural", "rate": "-4%", "pitch": "-6Hz"},
-    "male_funny": {"voice": "hi-IN-MadhurNeural", "rate": "+6%", "pitch": "+7Hz"},
-    "female_sweet": {"voice": "hi-IN-SwaraNeural", "rate": "+2%", "pitch": "+4Hz"},
-    "female_elder": {"voice": "hi-IN-SwaraNeural", "rate": "-5%", "pitch": "-5Hz"},
+    "narrator": {"voice": "hi-IN-SwaraNeural", "rate": "+1%", "pitch": "+0Hz"},
+    "male_young": {"voice": "hi-IN-MadhurNeural", "rate": "+4%", "pitch": "+5Hz"},
+    "male_deep": {"voice": "hi-IN-MadhurNeural", "rate": "-3%", "pitch": "-6Hz"},
+    "male_funny": {"voice": "hi-IN-MadhurNeural", "rate": "+7%", "pitch": "+8Hz"},
+    "female_sweet": {"voice": "hi-IN-SwaraNeural", "rate": "+3%", "pitch": "+5Hz"},
+    "female_elder": {"voice": "hi-IN-SwaraNeural", "rate": "-4%", "pitch": "-5Hz"},
 }
 
 
 def get_font(text, size):
-    """हिंदी और अंग्रेज़ी दोनों के लिए सही फ़ॉन्ट चुनता है ताकि कभी डिब्बे (□□□) न दिखें"""
     has_devanagari = any("\u0900" <= c <= "\u097F" for c in text)
     if not has_devanagari:
         for path in [
@@ -121,20 +120,18 @@ async def generate_single_line_voice(text, voice_cfg, out_mp3):
 
 
 def pick_voice_for_line(line_text, idx):
-    """हर लाइन के भाव और किरदार के हिसाब से अलग आवाज़ चुनता है"""
     if any(w in line_text for w in ["दादी", "काकी", "माँ", "अम्मा", "बूढ़ी"]):
         return VOICE_PROFILES["female_elder"]
-    if any(w in line_text for w in ["पत्नी", "दीदी", "लड़की", "बहन", "मीना", "बोली", "कही"]):
+    if any(w in line_text for w in ["पत्नी", "दीदी", "लड़की", "बहन", "बोली", "कही"]):
         return VOICE_PROFILES["female_sweet"]
-    if any(w in line_text for w in ["सेठ", "बॉस", "साहब", "चाचा", "अंकल", "बाबू"]):
+    if any(w in line_text for w in ["सेठ", "बॉस", "साहब", "चाचा", "अंकल", "वेटर", "मकान मालिक"]):
         return VOICE_PROFILES["male_deep"]
-    if any(w in line_text for w in ["राजू", "दोस्त", "लड़का", "बेटा", "छात्र", "बोला", "पूछा"]):
+    if any(w in line_text for w in ["दोस्त", "लड़का", "बेटा", "छात्र", "बोला", "पूछा", "पहला", "दूसरा"]):
         return VOICE_PROFILES["male_young"] if idx % 2 == 0 else VOICE_PROFILES["male_funny"]
     return VOICE_PROFILES["narrator"]
 
 
 def extract_money_callout(line_text):
-    """सिर्फ़ ₹ रकम आने पर ही स्क्रीन पर साफ-सुथरा बैज दिखाता है"""
     m = re.search(r"(₹\s*\d+|\d+\s*रुपये|\d+\s*हजार|\d+\s*लाख)", line_text)
     return m.group(1).strip() if m else ""
 
@@ -191,32 +188,32 @@ async def generate_story_voice(full_text):
 
 
 def create_vignette_mask(w, h):
-    """किनारों पर हल्की सिनेमाई गहराई (Vignette) बनाता है ताकि बीच का सीन उभरकर दिखे"""
     y, x = np.ogrid[:h, :w]
     cx, cy = w / 2.0, h / 2.0
-    dist = np.sqrt(((x - cx) / (w * 0.58)) ** 2 + ((y - cy) / (h * 0.58)) ** 2)
-    vig = np.clip(1.0 - 0.32 * (dist ** 2.2), 0.65, 1.0)
+    dist = np.sqrt(((x - cx) / (w * 0.60)) ** 2 + ((y - cy) / (h * 0.60)) ** 2)
+    vig = np.clip(1.0 - 0.28 * (dist ** 2.2), 0.70, 1.0)
     return vig[:, :, np.newaxis]
 
 
 VIGNETTE = create_vignette_mask(W, H)
 
 
-def save_and_polish_scene(raw_bytes, out_path):
+def save_and_polish_4k_scene(raw_bytes, out_path):
+    """4K-जैसी क्रिस्प शार्पनेस, गहरे रंग और हाई-कंट्रास्ट के साथ इमेज को पॉलिश करता है"""
     with open(out_path, "wb") as f:
         f.write(raw_bytes)
     img = Image.open(out_path).convert("RGB")
     img = img.resize((W, H), Image.LANCZOS)
-    # सिनेमाई कलर ग्रेडिंग और शार्पनेस
-    img = ImageEnhance.Color(img).enhance(1.22)
-    img = ImageEnhance.Contrast(img).enhance(1.10)
-    img = ImageEnhance.Sharpness(img).enhance(1.16)
-    img.save(out_path, quality=96)
+    # अनशार्प मास्क (UnsharpMask) से 4K जैसा क्रिस्प एज और डिटेल लाना
+    img = img.filter(ImageFilter.UnsharpMask(radius=1.6, percent=135, threshold=2))
+    img = ImageEnhance.Color(img).enhance(1.28)
+    img = ImageEnhance.Contrast(img).enhance(1.12)
+    img.save(out_path, quality=98)
     return out_path
 
 
 def generate_story_scenes(scene_prompts, count):
-    """हर सीन के लिए Cloudflare AI और Pollinations से असली 2D कार्टून कहानी के चित्र बनाता है"""
+    """Cloudflare AI और Pollinations से असली 2D कार्टून कहानी के रंगीन दृश्य बनाता है"""
     cf_headers = {
         "Authorization": f"Bearer {CF_API_TOKEN}",
         "Content-Type": "application/json",
@@ -224,21 +221,23 @@ def generate_story_scenes(scene_prompts, count):
     flux_url = f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}/ai/run/@cf/black-forest-labs/flux-1-schnell"
 
     valid_images = []
-    target_count = min(max(count, 4), 6)
+    target_count = min(max(count, 5), 7)
 
     for idx in range(target_count):
         base_prompt = scene_prompts[idx % len(scene_prompts)]
-        shot_type = "wide establishing shot" if idx % 2 == 0 else "medium cinematic shot"
+        camera_angle = (
+            "wide full scene shot" if idx % 3 == 0
+            else ("medium two-character shot" if idx % 3 == 1 else "dramatic close-up reaction shot")
+        )
         full_prompt = (
-            f"{shot_type}, high quality 2D animated Indian story frame, {base_prompt}, "
-            "expressive Indian characters in traditional or casual clothes, warm golden sunlight, "
-            "rich detailed village or town environment, clean smooth 2D animation art style, "
-            "Studio Ghibli and modern Indian 2D animation inspired, no text, no watermark, no ugly distortion"
+            f"ultra crisp 4K 2D animated cartoon movie still, {camera_angle}, {base_prompt}, "
+            "vibrant rich colors, expressive Indian cartoon characters, detailed background environment, "
+            "clean bold lineart, warm cinematic lighting, modern 2D animation masterpiece, "
+            "no text, no watermark, no blurry edges"
         )
         out_path = f"scene_{idx}.jpg"
         success = False
 
-        # 1. Cloudflare Flux-1-Schnell
         for attempt in range(2):
             try:
                 res = requests.post(
@@ -254,32 +253,29 @@ def generate_story_scenes(scene_prompts, count):
                         if b64_img:
                             raw = base64.b64decode(b64_img)
                             if len(raw) > 8000:
-                                save_and_polish_scene(raw, out_path)
+                                save_and_polish_4k_scene(raw, out_path)
                                 valid_images.append(out_path)
                                 success = True
                                 print(f"Scene {idx} generated via Cloudflare Flux!")
                                 break
                     elif len(res.content) > 8000:
-                        save_and_polish_scene(res.content, out_path)
+                        save_and_polish_4k_scene(res.content, out_path)
                         valid_images.append(out_path)
                         success = True
                         print(f"Scene {idx} generated via Cloudflare binary!")
                         break
-                else:
-                    print(f"Cloudflare status {res.status_code}: {res.text[:140]}")
             except Exception as e:
                 print(f"Cloudflare scene {idx} retry {attempt + 1}: {e}")
-            time.sleep(1.2)
+            time.sleep(1.1)
 
-        # 2. बैकअप: Pollinations AI
         if not success:
             try:
                 encoded = urllib.parse.quote(full_prompt)
                 seed = random.randint(100, 99999)
-                poll_url = f"https://image.pollinations.ai/prompt/{encoded}?width=768&height=1344&seed={seed}&nologo=true"
-                res = requests.get(poll_url, timeout=35)
+                poll_url = f"https://image.pollinations.ai/prompt/{encoded}?width=1080&height=1920&seed={seed}&nologo=true"
+                res = requests.get(poll_url, timeout=40)
                 if res.status_code == 200 and len(res.content) > 12000:
-                    save_and_polish_scene(res.content, out_path)
+                    save_and_polish_4k_scene(res.content, out_path)
                     valid_images.append(out_path)
                     success = True
             except Exception as e:
@@ -287,14 +283,13 @@ def generate_story_scenes(scene_prompts, count):
 
         time.sleep(1.0)
 
-    # अगर कम से कम 1 भी सीन बन गया तो बाकी सीन में उसी को री-यूज़ करेंगे
     if not valid_images:
-        fallback = Image.new("RGB", (W, H), (45, 95, 145))
+        fallback = Image.new("RGB", (W, H), (35, 85, 140))
         d = ImageDraw.Draw(fallback)
         for y_i in range(H):
-            r = int(45 + 150 * (y_i / H))
-            g = int(95 + 110 * (y_i / H))
-            b = int(145 + 60 * (y_i / H))
+            r = int(35 + 165 * (y_i / H))
+            g = int(85 + 120 * (y_i / H))
+            b = int(140 + 65 * (y_i / H))
             d.line([(0, y_i), (W, y_i)], fill=(r, g, b))
         fallback.save("scene_fallback.jpg")
         valid_images.append("scene_fallback.jpg")
@@ -302,50 +297,42 @@ def generate_story_scenes(scene_prompts, count):
     return valid_images
 
 
-# सुनहरे तैरते हुए धूल/रोशनी के कण (Cinematic Floating Particles)
 PARTICLES = [
     {
         "x": random.uniform(0, W),
-        "y": random.uniform(250, 1500),
-        "r": random.randint(3, 6),
-        "vx": random.uniform(-18, 18),
-        "vy": random.uniform(-35, -12),
+        "y": random.uniform(240, 1480),
+        "r": random.randint(3, 5),
+        "vx": random.uniform(-16, 16),
+        "vy": random.uniform(-32, -10),
         "phase": random.uniform(0, 6.28),
     }
-    for _ in range(22)
+    for _ in range(20)
 ]
 
 
 def animate_cinematic_scene(img_path, duration, scene_idx, callout_text):
-    """प्रोफेशनल एडिटर जैसा स्मूथ कैमरा मूवमेंट, हल्का लाइट पल्स, विगनेट और गोल्डन पार्टिकल्स लगाता है"""
+    """स्मूथ कैमरा मूवमेंट (बिना ज़्यादा ज़ूम किए ताकि 4K जैसी शार्पनेस बनी रहे) और गोल्डन पार्टिकल्स"""
     base_img = Image.open(img_path).convert("RGB")
-    if scene_idx >= 4 and scene_idx % 2 == 1:
-        base_img = base_img.transpose(Image.FLIP_LEFT_RIGHT)
-
     mode = scene_idx % 4
 
     def make_frame(t):
         prog = min(max(t / max(duration, 0.01), 0.0), 1.0)
-        # स्मूथ ईज़-इन/ईज़-आउट कर्व (Ease-in-out)
         smooth_p = prog * prog * (3.0 - 2.0 * prog)
 
+        # बहुत हल्का कैमरा मूवमेंट (1.02x से 1.07x) ताकि पिक्सल बिल्कुल न फटें
         if mode == 0:
-            # धीमा सिनेमाई ज़ूम-इन
-            scale = 1.03 + 0.09 * smooth_p
-            pan_x, pan_y = 0, int(-15 * smooth_p)
+            scale = 1.02 + 0.05 * smooth_p
+            pan_x, pan_y = 0, int(-10 * smooth_p)
         elif mode == 1:
-            # धीमा ज़ूम-आउट
-            scale = 1.12 - 0.08 * smooth_p
+            scale = 1.07 - 0.05 * smooth_p
             pan_x, pan_y = 0, 0
         elif mode == 2:
-            # बाएँ से दाएँ स्मूथ पैन
-            scale = 1.09
-            pan_x = int((smooth_p - 0.5) * 55)
+            scale = 1.05
+            pan_x = int((smooth_p - 0.5) * 36)
             pan_y = 0
         else:
-            # दाएँ से बाएँ स्मूथ पैन + हल्का ज़ूम
-            scale = 1.05 + 0.05 * smooth_p
-            pan_x = int((0.5 - smooth_p) * 55)
+            scale = 1.03 + 0.04 * smooth_p
+            pan_x = int((0.5 - smooth_p) * 36)
             pan_y = 0
 
         zw, zh = int(W * scale), int(H * scale)
@@ -357,54 +344,48 @@ def animate_cinematic_scene(img_path, duration, scene_idx, callout_text):
         top = min(max((zh - H) // 2 + pan_y, 0), max_y)
 
         cropped = resized.crop((left, top, left + W, top + H))
-
-        # सिनेमाई विगनेट अप्लाई करना
         arr = np.array(cropped, dtype=np.float32) * VIGNETTE
         frame_img = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8)).convert("RGBA")
 
         overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
         odraw = ImageDraw.Draw(overlay)
 
-        # हल्के सुनहरे तैरते कण (Atmosphere)
-        global_t = t + scene_idx * 4.0
+        global_t = t + scene_idx * 3.5
         for p in PARTICLES:
             px = (p["x"] + p["vx"] * global_t) % W
-            py = 250 + ((p["y"] - 250 + p["vy"] * global_t) % 1250)
-            alpha = int(75 + 65 * math.sin(global_t * 2.5 + p["phase"]))
+            py = 240 + ((p["y"] - 240 + p["vy"] * global_t) % 1240)
+            alpha = int(70 + 60 * math.sin(global_t * 2.5 + p["phase"]))
             r = p["r"]
-            odraw.ellipse([px - r, py - r, px + r, py + r], fill=(255, 238, 175, max(alpha, 20)))
+            odraw.ellipse([px - r, py - r, px + r, py + r], fill=(255, 240, 180, max(alpha, 20)))
 
-        # अगर इस सीन में ₹ रकम बोली गई है तो ऊपर कोने में क्लीन गोल्डन प्राइस टैग दिखाना
         if callout_text:
-            pop = min(t / 0.22, 1.0)
+            pop = min(t / 0.20, 1.0)
             if pop > 0.05:
                 font = get_font(callout_text, 46)
                 bbox = odraw.textbbox((0, 0), callout_text, font=font)
                 tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
-                bw, bh = tw + 52, th + 32
-                bx = W - bw - 48
-                by = 255 + int((1.0 - pop) * 18)
+                bw, bh = tw + 50, th + 30
+                bx = W - bw - 46
+                by = 250 + int((1.0 - pop) * 16)
                 odraw.rounded_rectangle([bx + 5, by + 6, bx + bw + 5, by + bh + 6], radius=20, fill=(0, 0, 0, 140))
-                odraw.rounded_rectangle([bx, by, bx + bw, by + bh], radius=20, fill=(255, 220, 40, 245), outline=(25, 25, 30, 255), width=4)
-                odraw.text((bx + 26, by + 13), callout_text, font=font, fill=(20, 20, 25, 255))
+                odraw.rounded_rectangle([bx, by, bx + bw, by + bh], radius=20, fill=(255, 220, 40, 248), outline=(25, 25, 30, 255), width=4)
+                odraw.text((bx + 25, by + 12), callout_text, font=font, fill=(20, 20, 25, 255))
 
         combined = Image.alpha_composite(frame_img, overlay).convert("RGB")
         return np.array(combined)
 
     clip = VideoClip(make_frame, duration=duration).set_fps(24)
-    if scene_idx > 0 and duration > 0.5:
-        clip = clip.crossfadein(0.28)
+    if scene_idx > 0 and duration > 0.45:
+        clip = clip.crossfadein(0.22)
     return clip
 
 
-def create_emotional_comedy_bgm(duration, fps=44100):
-    """मीठा, सुकून भरा और मज़ेदार प्लक + सॉफ्ट पैड बैकग्राउंड म्यूज़िक"""
+def create_comedy_bgm(duration, fps=44100):
     num_samples = int(fps * duration)
     t = np.linspace(0, duration, num_samples, endpoint=False)
 
-    # मधुर और हल्का मज़ेदार स्केल (C Major / Pentatonic)
     notes = [261.63, 329.63, 392.00, 493.88, 440.00, 392.00, 329.63, 293.66]
-    step_dur = 0.36
+    step_dur = 0.34
     step_idx = (t / step_dur).astype(int)
     local_t = np.mod(t, step_dur)
     freqs = np.array([notes[i % len(notes)] for i in step_idx])
@@ -416,17 +397,17 @@ def create_emotional_comedy_bgm(duration, fps=44100):
         + np.sin(2.0 * np.pi * 246.94 * t) * 0.20
     )
 
-    fade_in = np.clip(t / 0.6, 0.0, 1.0)
-    fade_out = np.clip((duration - t) / 1.0, 0.0, 1.0)
-    bgm = (pluck * 0.075 + warm_pad * 0.045) * fade_in * fade_out
+    fade_in = np.clip(t / 0.5, 0.0, 1.0)
+    fade_out = np.clip((duration - t) / 0.8, 0.0, 1.0)
+    bgm = (pluck * 0.075 + warm_pad * 0.04) * fade_in * fade_out
 
     stereo = np.column_stack((bgm, bgm)).astype(np.float32)
     return AudioArrayClip(stereo, fps=fps).set_duration(duration)
 
 
 def create_hook_banner(hook_text, duration):
-    banner_h = 210
-    img = Image.new("RGBA", (W, banner_h), (14, 14, 18, 235))
+    banner_h = 205
+    img = Image.new("RGBA", (W, banner_h), (12, 12, 16, 238))
     draw = ImageDraw.Draw(img)
     draw.rectangle([0, banner_h - 8, W, banner_h], fill=(255, 215, 0, 255))
 
@@ -446,13 +427,13 @@ def create_hook_banner(hook_text, duration):
         lines.append(curr)
     lines = lines[:2]
 
-    y = 38 if len(lines) == 2 else 72
+    y = 36 if len(lines) == 2 else 70
     for idx, ln in enumerate(lines):
         bbox = draw.textbbox((0, 0), ln, font=font)
         tw = bbox[2] - bbox[0]
         color = (255, 230, 50, 255) if idx == 0 else (255, 255, 255, 255)
         draw.text(((W - tw) // 2, y), ln, font=font, fill=color, stroke_width=3, stroke_fill=(0, 0, 0, 255))
-        y += 68
+        y += 66
 
     return ImageClip(np.array(img)).set_duration(duration).set_position((0, 0))
 
@@ -481,8 +462,8 @@ def render_subtitle_box(words_list, active_idx):
     draw.rounded_rectangle(
         [0, 0, total_w, total_h],
         radius=24,
-        fill=(14, 14, 18, 225),
-        outline=(255, 215, 0, 190),
+        fill=(12, 12, 16, 228),
+        outline=(255, 215, 0, 200),
         width=3,
     )
 
@@ -503,24 +484,34 @@ def build_video():
     raw_scenes = [s.strip() for s in SCENES_TEXT.split("\n") if s.strip()]
     if not raw_scenes:
         raw_scenes = [
-            "humble smiling Indian street food vendor at a clean village bus stop stall selling hot biryani with a ₹10 wooden sign",
-            "curious young Indian village man talking to the friendly vendor near coconut trees and village road",
-            "warm evening scene of the kind vendor delivering a hot food box to an elderly grandmother at her small village porch",
-            "heartwarming moment as the young man hugs the smiling vendor in front of the stall at sunset",
+            "two funny stingy Indian friends eating happily at a colorful restaurant table",
+            "waiter bringing a ₹500 bill and the first friend making a shocked excuse",
+            "second friend laughing mischievously and pointing finger asking for ₹250",
+            "waiter laughing loudly holding his stomach in the bright Indian restaurant",
         ]
 
-    scene_images = generate_story_scenes(raw_scenes, len(line_meta))
+    # तेज़ कट्स के लिए हर सीन को 2 हिस्सों (Wide + Close-up) में बाँटना ताकि हर ~2.5 सेकंड में दृश्य बदले
+    scene_images = generate_story_scenes(raw_scenes, max(len(line_meta), 6))
 
-    num_lines = max(len(line_meta), 1)
+    sub_segments = []
+    for idx, m in enumerate(line_meta):
+        seg_start = m["start"]
+        seg_end = total_dur if idx == len(line_meta) - 1 else m["end"]
+        seg_dur = seg_end - seg_start
+        if seg_dur > 4.4:
+            mid = seg_start + (seg_dur / 2.0)
+            sub_segments.append({"start": seg_start, "end": mid, "callout": m["callout"]})
+            sub_segments.append({"start": mid, "end": seg_end, "callout": m["callout"]})
+        else:
+            sub_segments.append({"start": seg_start, "end": seg_end, "callout": m["callout"]})
+
     scene_clips = []
-    for idx in range(num_lines):
-        m = line_meta[idx]
-        dur = (total_dur - m["start"]) if idx == (num_lines - 1) else max(m["end"] - m["start"], 0.5)
-        img_file = scene_images[idx % len(scene_images)]
-        scene_clips.append(animate_cinematic_scene(img_file, dur, idx, m["callout"]))
+    for s_idx, seg in enumerate(sub_segments):
+        dur = max(seg["end"] - seg["start"], 0.4)
+        img_file = scene_images[s_idx % len(scene_images)]
+        scene_clips.append(animate_cinematic_scene(img_file, dur, s_idx, seg["callout"]))
 
-    # स्मूथ क्रॉस-फेड के साथ सभी दृश्यों को जोड़ना
-    story_video = concatenate_videoclips(scene_clips, method="compose", padding=-0.25 if len(scene_clips) > 1 else 0)
+    story_video = concatenate_videoclips(scene_clips, method="compose", padding=-0.20 if len(scene_clips) > 1 else 0)
     story_video = story_video.set_duration(total_dur)
 
     hook_banner = create_hook_banner(HOOK_TEXT, total_dur)
@@ -557,7 +548,7 @@ def build_video():
             )
             sub_clips.append(clip)
 
-    bgm = create_emotional_comedy_bgm(total_dur)
+    bgm = create_comedy_bgm(total_dur)
     final_audio = CompositeAudioClip([voice_audio, bgm]).set_duration(total_dur).set_fps(44100)
 
     final = CompositeVideoClip([story_video, hook_banner] + sub_clips).set_audio(final_audio)
@@ -567,7 +558,8 @@ def build_video():
         codec="libx264",
         audio_codec="aac",
         preset="veryfast",
-        ffmpeg_params=["-crf", "18", "-pix_fmt", "yuv420p"],
+        bitrate="8000k",
+        ffmpeg_params=["-crf", "16", "-pix_fmt", "yuv420p"],
         threads=4,
     )
 
