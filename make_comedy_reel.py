@@ -1,10 +1,10 @@
 import os
 import re
 import math
+import time
 import base64
 import asyncio
 import random
-import urllib.parse
 import requests
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageEnhance
@@ -19,7 +19,6 @@ from moviepy.editor import (
     VideoClip,
     CompositeVideoClip,
     CompositeAudioClip,
-    concatenate_videoclips,
     concatenate_audioclips,
 )
 from moviepy.audio.AudioClip import AudioArrayClip
@@ -29,12 +28,12 @@ CF_API_TOKEN = "cfut_nCW8uixYk8yLOw9G8qMozhaGW2vIQ7tWqDJE3ZoN30ebac87"
 
 SCRIPT_TEXT = os.environ.get(
     "REEL_SCRIPT",
-    "एक कंजूस सेठ ने यमराज को भी उधार पर टरका दिया। यमराज बोले चलो तुम्हारा समय पूरा हुआ। सेठ बोला भाईसाब कल आना आज खाता बंद है।",
+    "एक कंजूस सेठ के पास यमराज आए और बोले तुम्हारे पास सिर्फ 10 मिनट बचे हैं। सेठ ने तुरंत ₹100 का नोट निकाला और बोला ये लो एडवांस बाकी ₹500 कल ले जाना। यमराज भी हंसकर बोले भाई तू तो मुझसे भी बड़ा उस्ताद निकला!",
 ).strip()
 
 HOOK_TEXT = os.environ.get(
     "REEL_HOOK",
-    "जब कंजूस सेठ ने यमराज को ही उधार पर टरका दिया!",
+    "जब कंजूस सेठ ने ₹100 देकर यमराज को ही टरका दिया!",
 ).strip()
 
 SCENES_TEXT = os.environ.get("REEL_SCENES", "").strip()
@@ -100,10 +99,29 @@ async def generate_single_line_voice(text, voice_name, rate, pitch, out_mp3):
                 return word_timings
         except Exception as e:
             print(f"TTS attempt {attempt + 1} failed: {e}")
-            await asyncio.sleep(1.5)
+            await asyncio.sleep(1.2)
 
     fallback_google_tts(text, out_mp3)
     return []
+
+
+def extract_callout_badge(line_text):
+    """हर लाइन में से ₹100, ₹500, नंबर या मुख्य पंच-शब्द निकालता है जो किरदार के बगल में दिखेगा"""
+    rupee_match = re.search(r"(₹\s*\d+|\d+\s*रुपये|\d+\s*हजार|\d+\s*लाख|\d+\s*करोड़|\d+\s*मिनट|\d+\s*दिन|\d+\s*साल|\d+%)", line_text)
+    if rupee_match:
+        return rupee_match.group(1).strip()
+
+    num_match = re.search(r"\b(\d+)\b", line_text)
+    if num_match:
+        return f"नंबर: {num_match.group(1)}"
+
+    words = [re.sub(r"[।\.?!,]", "", w).strip() for w in line_text.split()]
+    long_words = [w for w in words if len(w) >= 4]
+    if len(long_words) >= 2:
+        return f"{long_words[-2]} {long_words[-1]}"
+    elif long_words:
+        return long_words[0]
+    return ""
 
 
 async def generate_story_voice(full_text):
@@ -113,17 +131,17 @@ async def generate_story_voice(full_text):
 
     audio_clips = []
     all_timings = []
-    line_boundaries = []
+    line_meta = []
     current_offset = 0.0
 
     for idx, line in enumerate(raw_lines):
         part_mp3 = f"line_{idx}.mp3"
         if idx == 0:
-            voice, rate, pitch = "hi-IN-MadhurNeural", "-2%", "-3Hz"
+            voice, rate, pitch = "hi-IN-MadhurNeural", "-1%", "-2Hz"
         elif idx % 2 == 1:
-            voice, rate, pitch = "hi-IN-MadhurNeural", "-4%", "-5Hz"
+            voice, rate, pitch = "hi-IN-MadhurNeural", "-3%", "-4Hz"
         else:
-            voice, rate, pitch = "hi-IN-MadhurNeural", "+2%", "+4Hz"
+            voice, rate, pitch = "hi-IN-MadhurNeural", "+2%", "+3Hz"
 
         line_timings = await generate_single_line_voice(line + "।", voice, rate, pitch, part_mp3)
         clip = AudioFileClip(part_mp3)
@@ -146,12 +164,21 @@ async def generate_story_voice(full_text):
                     }
                 )
 
-        line_boundaries.append((current_offset, current_offset + clip.duration, idx))
+        callout = extract_callout_badge(line)
+        line_meta.append(
+            {
+                "start": current_offset,
+                "end": current_offset + clip.duration,
+                "idx": idx,
+                "text": line,
+                "callout": callout,
+            }
+        )
         current_offset += clip.duration
 
     merged_voice = concatenate_audioclips(audio_clips)
     merged_voice.write_audiofile("voice.mp3", fps=44100, logger=None)
-    return all_timings, line_boundaries
+    return all_timings, line_meta
 
 
 def save_and_enhance_image(raw_bytes, out_path):
@@ -159,130 +186,300 @@ def save_and_enhance_image(raw_bytes, out_path):
         f.write(raw_bytes)
     img = Image.open(out_path).convert("RGB")
     img = img.resize((W, H), Image.LANCZOS)
-    img = ImageEnhance.Color(img).enhance(1.20)
-    img = ImageEnhance.Contrast(img).enhance(1.10)
-    img = ImageEnhance.Sharpness(img).enhance(1.12)
-    img.save(out_path, quality=95)
+    img = ImageEnhance.Color(img).enhance(1.16)
+    img = ImageEnhance.Contrast(img).enhance(1.08)
+    img = ImageEnhance.Sharpness(img).enhance(1.18)
+    img.save(out_path, quality=96)
     return out_path
 
 
-def generate_cartoon_scene_image(prompt_text, out_path, seed):
-    """Cloudflare Workers AI (Flux-1-Schnell + SDXL) से असली 2D कार्टून चित्र बनाता है"""
-    full_prompt = (
-        f"{prompt_text}, vibrant 2D flat vector cartoon animation frame, "
-        "expressive funny Indian cartoon characters, rich detailed colorful background, "
-        "clean bold black outlines, Pixar and Disney 2D style, no text, no watermark"
-    )
-
+def generate_wide_cartoon_backgrounds(scene_prompts, count):
+    """Cloudflare AI से वाइड-एंगल 2D कार्टून बैकग्राउंड बनाता है (बिना बड़े क्लोज़-अप चेहरों के)"""
     cf_headers = {
         "Authorization": f"Bearer {CF_API_TOKEN}",
         "Content-Type": "application/json",
     }
-
-    # 1. प्राइमरी मॉडल: Cloudflare Flux-1-Schnell (बेहद तेज और साफ 2D कार्टून)
     flux_url = f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}/ai/run/@cf/black-forest-labs/flux-1-schnell"
-    for attempt in range(2):
-        try:
-            res = requests.post(
-                flux_url,
-                headers=cf_headers,
-                json={"prompt": full_prompt, "steps": 6},
-                timeout=45,
-            )
-            if res.status_code == 200:
-                ctype = res.headers.get("Content-Type", "")
-                if "application/json" in ctype:
-                    data = res.json()
-                    b64_img = data.get("result", {}).get("image")
-                    if b64_img:
-                        img_bytes = base64.b64decode(b64_img)
-                        if len(img_bytes) > 10000:
-                            print(f"Scene generated via Cloudflare Flux-1-Schnell: {out_path}")
-                            return save_and_enhance_image(img_bytes, out_path)
-                elif len(res.content) > 10000:
-                    print(f"Scene generated via Cloudflare Flux binary: {out_path}")
-                    return save_and_enhance_image(res.content, out_path)
-            else:
-                print(f"Cloudflare Flux status {res.status_code}: {res.text[:200]}")
-        except Exception as e:
-            print(f"Cloudflare Flux attempt {attempt + 1} error: {e}")
-
-    # 2. बैकअप मॉडल: Cloudflare Stable Diffusion XL
     sdxl_url = f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT_ID}/ai/run/@cf/stabilityai/stable-diffusion-xl-base-1.0"
-    try:
-        res = requests.post(
-            sdxl_url,
-            headers=cf_headers,
-            json={"prompt": full_prompt, "width": 768, "height": 1344},
-            timeout=50,
+
+    valid_images = []
+    target_count = min(max(count, 3), 5)
+
+    for idx in range(target_count):
+        base_prompt = scene_prompts[idx % len(scene_prompts)]
+        full_prompt = (
+            f"wide angle establishing shot, 2D flat vector cartoon background scenery, {base_prompt}, "
+            "clean flat illustration style, simple crisp lines, bright daylight Indian town or shop interior, "
+            "open foreground space, NO close up faces, NO 3D plastic render, NO text, NO watermark"
         )
-        if res.status_code == 200 and len(res.content) > 10000:
-            print(f"Scene generated via Cloudflare SDXL: {out_path}")
-            return save_and_enhance_image(res.content, out_path)
-    except Exception as e:
-        print(f"Cloudflare SDXL error: {e}")
+        out_path = f"bg_{idx}.jpg"
+        success = False
 
-    # 3. आखिरी बैकअप: Pollinations AI
-    encoded = urllib.parse.quote(full_prompt)
-    poll_url = f"https://image.pollinations.ai/prompt/{encoded}?width=768&height=1344&seed={seed}&nologo=true"
-    try:
-        res = requests.get(poll_url, timeout=35)
-        if res.status_code == 200 and len(res.content) > 15000:
-            return save_and_enhance_image(res.content, out_path)
-    except Exception as e:
-        print(f"Pollinations fallback error: {e}")
+        for attempt in range(2):
+            try:
+                res = requests.post(
+                    flux_url,
+                    headers=cf_headers,
+                    json={"prompt": full_prompt, "steps": 6},
+                    timeout=45,
+                )
+                if res.status_code == 200:
+                    ctype = res.headers.get("Content-Type", "")
+                    if "application/json" in ctype:
+                        b64_img = res.json().get("result", {}).get("image")
+                        if b64_img:
+                            raw = base64.b64decode(b64_img)
+                            if len(raw) > 10000:
+                                save_and_enhance_image(raw, out_path)
+                                valid_images.append(out_path)
+                                success = True
+                                break
+                    elif len(res.content) > 10000:
+                        save_and_enhance_image(res.content, out_path)
+                        valid_images.append(out_path)
+                        success = True
+                        break
+            except Exception as e:
+                print(f"Flux bg {idx} retry {attempt + 1}: {e}")
+            time.sleep(1.2)
 
-    # इमरजेंसी बैकअप
-    fallback = Image.new("RGB", (W, H), (55, 115, 195))
-    d = ImageDraw.Draw(fallback)
-    d.rectangle([0, 1250, W, H], fill=(75, 165, 85))
-    d.ellipse([120, 280, 280, 440], fill=(255, 225, 70))
-    fallback.save(out_path)
-    return out_path
+        if not success:
+            try:
+                res = requests.post(
+                    sdxl_url,
+                    headers=cf_headers,
+                    json={"prompt": full_prompt, "width": 768, "height": 1344},
+                    timeout=45,
+                )
+                if res.status_code == 200 and len(res.content) > 10000:
+                    save_and_enhance_image(res.content, out_path)
+                    valid_images.append(out_path)
+                    success = True
+            except Exception as e:
+                print(f"SDXL bg {idx} error: {e}")
+
+        time.sleep(1.2)
+
+    # अगर कम से कम 1 भी चित्र बन गया तो उसी को अलग-अलग एंगल से इस्तेमाल करेंगे (नीला-हरा बॉक्स कभी नहीं आएगा)
+    if not valid_images:
+        fallback = Image.new("RGB", (W, H), (242, 236, 220))
+        d = ImageDraw.Draw(fallback)
+        d.rectangle([0, 1280, W, H], fill=(195, 175, 145))
+        fallback.save("bg_fallback.jpg")
+        valid_images.append("bg_fallback.jpg")
+
+    return valid_images
 
 
-def animate_cartoon_scene(img_path, duration, scene_idx):
-    """हर कार्टून चित्र पर स्मूथ कैमरा ज़ूम, पैन और सीन बदलने पर कार्टून बाउंस लगाता है"""
-    base_img = Image.open(img_path).convert("RGB")
-    mode = scene_idx % 4
+def draw_animated_host(overlay_draw, cx, cy, scale, t, is_talking, point_dir=1):
+    """साफ-सुथरा छोटा 2D कार्टून किरदार जो बोलते समय हाथ डोलाता है, पलकें झपकाता है और होंठ चलाता है"""
+    bob = int(math.sin(t * 5.5) * 6 * scale)
+    cy = cy + bob
+
+    # पैर (Legs)
+    draw = overlay_draw
+    draw.rounded_rectangle(
+        [cx - int(34 * scale), cy + int(75 * scale), cx - int(10 * scale), cy + int(175 * scale)],
+        radius=10,
+        fill=(38, 48, 68, 255),
+        outline=(20, 20, 25, 255),
+        width=3,
+    )
+    draw.rounded_rectangle(
+        [cx + int(10 * scale), cy + int(75 * scale), cx + int(34 * scale), cy + int(175 * scale)],
+        radius=10,
+        fill=(38, 48, 68, 255),
+        outline=(20, 20, 25, 255),
+        width=3,
+    )
+
+    # जूते (Shoes)
+    draw.ellipse([cx - int(44 * scale), cy + int(162 * scale), cx - int(4 * scale), cy + int(186 * scale)], fill=(25, 25, 30, 255))
+    draw.ellipse([cx + int(4 * scale), cy + int(162 * scale), cx + int(44 * scale), cy + int(186 * scale)], fill=(25, 25, 30, 255))
+
+    # शरीर / शर्ट (Torso)
+    draw.rounded_rectangle(
+        [cx - int(54 * scale), cy - int(35 * scale), cx + int(54 * scale), cy + int(85 * scale)],
+        radius=int(26 * scale),
+        fill=(255, 190, 20, 255),
+        outline=(20, 20, 25, 255),
+        width=4,
+    )
+    # टाई (Red Tie)
+    draw.polygon(
+        [
+            (cx, cy - int(25 * scale)),
+            (cx - int(10 * scale), cy + int(35 * scale)),
+            (cx, cy + int(50 * scale)),
+            (cx + int(10 * scale), cy + int(35 * scale)),
+        ],
+        fill=(220, 45, 55, 255),
+    )
+
+    # डोलता हुआ हाथ (Animated Waving/Pointing Arm)
+    skin = (255, 214, 178, 255)
+    wave_angle = math.sin(t * 9.5) * 0.42 if is_talking else math.sin(t * 3.0) * 0.12
+
+    # शांत हाथ (कमर के पास)
+    idle_x1 = cx - int(52 * scale * point_dir)
+    idle_y1 = cy - int(12 * scale)
+    idle_x2 = idle_x1 - int(26 * scale * point_dir)
+    idle_y2 = idle_y1 + int(58 * scale)
+    draw.line([(idle_x1, idle_y1), (idle_x2, idle_y2)], fill=skin, width=int(20 * scale))
+    draw.ellipse([idle_x2 - int(13 * scale), idle_y2 - int(13 * scale), idle_x2 + int(13 * scale), idle_y2 + int(13 * scale)], fill=skin, outline=(20, 20, 25, 255), width=3)
+
+    # मुख्य डोलता हुआ हाथ (बगल वाले पॉप-अप कार्ड की तरफ़ इशारा करता हुआ)
+    sh_x = cx + int(52 * scale * point_dir)
+    sh_y = cy - int(12 * scale)
+    el_x = sh_x + int(42 * scale * point_dir)
+    el_y = sh_y + int((18 + math.sin(t * 9.5) * 14) * scale)
+    hand_x = el_x + int(48 * math.cos(wave_angle) * scale * point_dir)
+    hand_y = el_y - int((32 + 26 * math.sin(wave_angle)) * scale)
+
+    draw.line([(sh_x, sh_y), (el_x, el_y)], fill=skin, width=int(20 * scale))
+    draw.line([(el_x, el_y), (hand_x, hand_y)], fill=skin, width=int(18 * scale))
+    draw.ellipse(
+        [hand_x - int(15 * scale), hand_y - int(15 * scale), hand_x + int(15 * scale), hand_y + int(15 * scale)],
+        fill=skin,
+        outline=(20, 20, 25, 255),
+        width=3,
+    )
+
+    # सिर (Head)
+    head_r = int(66 * scale)
+    hy = cy - int(105 * scale)
+    draw.ellipse([cx - head_r, hy - head_r, cx + head_r, hy + head_r], fill=skin, outline=(20, 20, 25, 255), width=4)
+
+    # बाल (Hair)
+    draw.chord([cx - head_r - 2, hy - head_r - 6, cx + head_r + 2, hy + int(12 * scale)], start=185, end=355, fill=(28, 28, 35, 255))
+
+    # आँखें (Eyes + Blinking)
+    blink = (int(t * 3.0) % 6 == 0) and ((t * 3.0) % 1.0 < 0.14)
+    eye_dx = int(22 * scale)
+    eye_y = hy - int(8 * scale)
+    eye_r = int(13 * scale)
+    for ex in [cx - eye_dx, cx + eye_dx]:
+        if blink:
+            draw.line([(ex - eye_r, eye_y), (ex + eye_r, eye_y)], fill=(20, 20, 25, 255), width=4)
+        else:
+            draw.ellipse([ex - eye_r, eye_y - eye_r, ex + eye_r, eye_y + eye_r], fill=(255, 255, 255, 255), outline=(20, 20, 25, 255), width=3)
+            ps = int(4 * scale * point_dir)
+            pr = int(6 * scale)
+            draw.ellipse([ex - pr + ps, eye_y - pr, ex + pr + ps, eye_y + pr], fill=(20, 20, 25, 255))
+
+    # भौंहें (Eyebrows)
+    brow_y = eye_y - int(20 * scale) - (int(4 * scale * abs(math.sin(t * 6.0))) if is_talking else 0)
+    draw.line([(cx - eye_dx - 12, brow_y), (cx - eye_dx + 12, brow_y - 3)], fill=(28, 28, 35, 255), width=5)
+    draw.line([(cx + eye_dx - 12, brow_y - 3), (cx + eye_dx + 12, brow_y)], fill=(28, 28, 35, 255), width=5)
+
+    # बोलता हुआ मुँह (Lip-Sync Mouth)
+    mouth_y = hy + int(28 * scale)
+    if is_talking:
+        m_open = int((10 + 11 * abs(math.sin(t * 19.0))) * scale)
+        draw.ellipse(
+            [cx - int(19 * scale), mouth_y - m_open // 2, cx + int(19 * scale), mouth_y + m_open],
+            fill=(185, 40, 50, 255),
+            outline=(20, 20, 25, 255),
+            width=3,
+        )
+    else:
+        draw.arc([cx - int(20 * scale), mouth_y - int(10 * scale), cx + int(20 * scale), mouth_y + int(12 * scale)], start=15, end=165, fill=(20, 20, 25, 255), width=4)
+
+
+def draw_side_callout(overlay_draw, text, box_x, box_y, local_t):
+    """किरदार के बगल में ₹100 / ₹500 या मुख्य शब्द वाला पॉप-अप कार्ड बनाता है"""
+    if not text:
+        return
+    pop = min(local_t / 0.18, 1.0)
+    if pop <= 0.05:
+        return
+
+    font = get_font(text, 52 if "₹" in text or any(c.isdigit() for c in text) else 44)
+    bbox = overlay_draw.textbbox((0, 0), text, font=font)
+    tw = bbox[2] - bbox[0]
+    th = bbox[3] - bbox[1]
+
+    pad_x, pad_y = 34, 24
+    bw = min(max(tw + pad_x * 2, 230), 500)
+    bh = th + pad_y * 2 + 10
+
+    # हल्का बाउंस इफ़ेक्ट
+    y_offset = int((1.0 - pop) * 28)
+    x1, y1 = box_x, box_y + y_offset
+    x2, y2 = x1 + bw, y1 + bh
+
+    # शैडो + चमकदार कार्ड
+    overlay_draw.rounded_rectangle([x1 + 8, y1 + 10, x2 + 8, y2 + 10], radius=26, fill=(0, 0, 0, 150))
+    overlay_draw.rounded_rectangle([x1, y1, x2, y2], radius=26, fill=(255, 230, 45, 248), outline=(20, 20, 25, 255), width=5)
+
+    tx = x1 + (bw - tw) // 2
+    ty = y1 + pad_y - 2
+    overlay_draw.text((tx, ty), text, font=font, fill=(20, 20, 25, 255))
+
+
+def create_main_video_clip(total_dur, line_meta, bg_paths):
+    loaded_bgs = [Image.open(p).convert("RGB") for p in bg_paths]
 
     def make_frame(t):
-        prog = min(max(t / max(duration, 0.01), 0.0), 1.0)
-        if mode == 0:
-            scale = 1.04 + 0.14 * prog
-            pan_x, pan_y = 0, 0
-        elif mode == 1:
-            scale = 1.18 - 0.13 * prog
-            pan_x, pan_y = 0, 0
-        elif mode == 2:
-            scale = 1.14
-            pan_x = int((prog - 0.5) * 90)
-            pan_y = 0
-        else:
-            scale = 1.14
-            pan_x = int((0.5 - prog) * 90)
-            pan_y = int(math.sin(prog * math.pi) * -25)
+        active_meta = line_meta[-1]
+        for m in line_meta:
+            if m["start"] <= t <= m["end"]:
+                active_meta = m
+                break
 
-        if t < 0.25 and scene_idx > 0:
-            decay = 1.0 - (t / 0.25)
-            scale += 0.08 * (decay ** 2)
-            pan_x += int(math.sin(t * 65.0) * 24 * decay)
+        idx = active_meta["idx"]
+        local_t = max(t - active_meta["start"], 0.0)
+        line_dur = max(active_meta["end"] - active_meta["start"], 0.1)
+        prog = min(local_t / line_dur, 1.0)
 
+        # 1. साफ वाइड-एंगल 2D कार्टून बैकग्राउंड (हल्का स्मूथ पैन, ताकि पिक्सल बिल्कुल न फटें)
+        bg = loaded_bgs[idx % len(loaded_bgs)]
+        if (idx // len(loaded_bgs)) % 2 == 1:
+            bg = bg.transpose(Image.FLIP_LEFT_RIGHT)
+
+        scale = 1.03 + 0.04 * prog
         zw, zh = int(W * scale), int(H * scale)
-        resized = base_img.resize((zw, zh), Image.LANCZOS)
+        resized = bg.resize((zw, zh), Image.LANCZOS)
+        pan_x = int((prog - 0.5) * 28) if idx % 2 == 0 else int((0.5 - prog) * 28)
+        left = min(max((zw - W) // 2 + pan_x, 0), max(zw - W, 0))
+        top = max((zh - H) // 2, 0)
+        frame = resized.crop((left, top, left + W, top + H)).convert("RGBA")
 
-        max_x = max(zw - W, 0)
-        max_y = max(zh - H, 0)
-        left = min(max((zw - W) // 2 + pan_x, 0), max_x)
-        top = min(max((zh - H) // 2 + pan_y, 0), max_y)
+        # 2. पारदर्शी लेयर पर छोटा हाथ डोलाता किरदार + बगल में पॉप-अप कार्ड
+        overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        odraw = ImageDraw.Draw(overlay)
 
-        cropped = resized.crop((left, top, left + W, top + H))
-        return np.array(cropped)
+        # हर सीन में किरदार बाएँ या दाएँ तरफ़ बदलेगा और दूसरी तरफ़ कार्ड दिखेगा
+        on_left = (idx % 2 == 0)
+        host_cx = 275 if on_left else 805
+        point_dir = 1 if on_left else -1
+        callout_x = 510 if on_left else 70
 
-    return VideoClip(make_frame, duration=duration).set_fps(24)
+        draw_animated_host(
+            odraw,
+            cx=host_cx,
+            cy=1190,
+            scale=0.92,
+            t=t,
+            is_talking=(t < total_dur - 0.4),
+            point_dir=point_dir,
+        )
+
+        draw_side_callout(
+            odraw,
+            text=active_meta["callout"],
+            box_x=callout_x,
+            box_y=950,
+            local_t=local_t,
+        )
+
+        combined = Image.alpha_composite(frame, overlay).convert("RGB")
+        return np.array(combined)
+
+    return VideoClip(make_frame, duration=total_dur).set_fps(24)
 
 
-def create_comedy_bgm_and_sfx(duration, line_boundaries, fps=44100):
+def create_comedy_bgm_and_sfx(duration, line_meta, fps=44100):
     num_samples = int(fps * duration)
     t = np.linspace(0, duration, num_samples, endpoint=False)
 
@@ -297,26 +494,26 @@ def create_comedy_bgm_and_sfx(duration, line_boundaries, fps=44100):
     bass = np.sin(2.0 * np.pi * bass_freqs * local_t) * np.exp(-8.0 * local_t) * 0.6
 
     fade_out = np.clip((duration - t) / 0.8, 0.0, 1.0)
-    bgm = (pluck * 0.09 + bass * 0.08) * fade_out
+    bgm = (pluck * 0.08 + bass * 0.07) * fade_out
 
     sfx = np.zeros_like(bgm)
-    for start_t, end_t, idx in line_boundaries:
-        s_idx = int(start_t * fps)
+    for m in line_meta:
+        s_idx = int(m["start"] * fps)
         pop_len = int(0.14 * fps)
         if s_idx + pop_len < num_samples:
             pt = np.linspace(0, 0.14, pop_len, endpoint=False)
-            p_freq = 320.0 + 580.0 * (pt / 0.14)
-            pop_wave = np.sin(2.0 * np.pi * np.cumsum(p_freq) / fps) * np.exp(-22.0 * pt) * 0.25
+            p_freq = 360.0 + 620.0 * (pt / 0.14)
+            pop_wave = np.sin(2.0 * np.pi * np.cumsum(p_freq) / fps) * np.exp(-22.0 * pt) * 0.24
             sfx[s_idx : s_idx + pop_len] += pop_wave
 
-    if line_boundaries:
-        last_start = line_boundaries[-1][0]
+    if line_meta:
+        last_start = line_meta[-1]["start"]
         b_idx = int(last_start * fps)
         b_len = int(0.45 * fps)
         if b_idx + b_len < num_samples:
             bt = np.linspace(0, 0.45, b_len, endpoint=False)
             b_freq = 220.0 + 95.0 * np.sin(2.0 * np.pi * 16.0 * bt) + 180.0 * bt
-            boing = np.sin(2.0 * np.pi * np.cumsum(b_freq) / fps) * np.exp(-4.5 * bt) * 0.30
+            boing = np.sin(2.0 * np.pi * np.cumsum(b_freq) / fps) * np.exp(-4.5 * bt) * 0.28
             sfx[b_idx : b_idx + b_len] += boing
 
     mix = np.clip(bgm + sfx, -1.0, 1.0)
@@ -325,8 +522,8 @@ def create_comedy_bgm_and_sfx(duration, line_boundaries, fps=44100):
 
 
 def create_hook_banner(hook_text, duration):
-    banner_h = 220
-    img = Image.new("RGBA", (W, banner_h), (15, 15, 20, 235))
+    banner_h = 215
+    img = Image.new("RGBA", (W, banner_h), (15, 15, 20, 238))
     draw = ImageDraw.Draw(img)
     draw.rectangle([0, banner_h - 10, W, banner_h], fill=(255, 215, 0, 255))
 
@@ -346,7 +543,7 @@ def create_hook_banner(hook_text, duration):
         lines.append(curr)
     lines = lines[:2]
 
-    y = 42 if len(lines) == 2 else 75
+    y = 40 if len(lines) == 2 else 74
     for idx, ln in enumerate(lines):
         bbox = draw.textbbox((0, 0), ln, font=font)
         tw = bbox[2] - bbox[0]
@@ -377,7 +574,7 @@ def render_subtitle_box(words_list, active_idx):
 
     img = Image.new("RGBA", (total_w, total_h), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
-    draw.rounded_rectangle([0, 0, total_w, total_h], radius=24, fill=(15, 15, 20, 225), outline=(255, 215, 0, 200), width=3)
+    draw.rounded_rectangle([0, 0, total_w, total_h], radius=24, fill=(15, 15, 20, 230), outline=(255, 215, 0, 210), width=3)
 
     curr_x = pad_x
     for idx, w in enumerate(words_list):
@@ -389,34 +586,20 @@ def render_subtitle_box(words_list, active_idx):
 
 
 def build_video():
-    timings, line_boundaries = asyncio.run(generate_story_voice(SCRIPT_TEXT))
+    timings, line_meta = asyncio.run(generate_story_voice(SCRIPT_TEXT))
     voice_audio = AudioFileClip("voice.mp3")
     total_dur = voice_audio.duration + 0.5
 
     raw_scenes = [s.strip() for s in SCENES_TEXT.split("\n") if s.strip()]
     if not raw_scenes:
         raw_scenes = [
-            "2D flat vector cartoon illustration of Yamraj with golden crown riding a black buffalo arriving at an Indian shop",
-            "2D flat vector cartoon illustration of a greedy Indian shopkeeper counting money nervously",
-            "2D flat vector cartoon illustration of Yamraj laughing loudly slapping his forehead",
+            "colorful Indian grocery shop street wide background",
+            "traditional Indian courtyard with trees and sky wide view",
+            "funny royal palace gate with clouds wide landscape",
         ]
 
-    num_scenes = max(len(line_boundaries), 1)
-    base_seed = random.randint(100, 99999)
-
-    scene_clips = []
-    for idx in range(num_scenes):
-        if idx < len(line_boundaries):
-            s_t, e_t, _ = line_boundaries[idx]
-            dur = (total_dur - s_t) if idx == (num_scenes - 1) else max(e_t - s_t, 0.5)
-        else:
-            dur = total_dur / num_scenes
-
-        scene_prompt = raw_scenes[idx % len(raw_scenes)]
-        img_file = generate_cartoon_scene_image(scene_prompt, f"scene_{idx}.jpg", base_seed + idx * 13)
-        scene_clips.append(animate_cartoon_scene(img_file, dur, idx))
-
-    cartoon_bg = concatenate_videoclips(scene_clips, method="compose")
+    bg_paths = generate_wide_cartoon_backgrounds(raw_scenes, len(line_meta))
+    main_video = create_main_video_clip(total_dur, line_meta, bg_paths)
     hook_banner = create_hook_banner(HOOK_TEXT, total_dur)
 
     groups = []
@@ -447,15 +630,23 @@ def build_video():
                 ImageClip(box_arr)
                 .set_start(t_start)
                 .set_duration(dur)
-                .set_position(("center", 1500))
+                .set_position(("center", 1510))
             )
             sub_clips.append(clip)
 
-    bgm_sfx = create_comedy_bgm_and_sfx(total_dur, line_boundaries)
+    bgm_sfx = create_comedy_bgm_and_sfx(total_dur, line_meta)
     final_audio = CompositeAudioClip([voice_audio, bgm_sfx]).set_duration(total_dur).set_fps(44100)
 
-    final = CompositeVideoClip([cartoon_bg, hook_banner] + sub_clips).set_audio(final_audio)
-    final.write_videofile("final_reel.mp4", fps=24, codec="libx264", audio_codec="aac", preset="fast", threads=4)
+    final = CompositeVideoClip([main_video, hook_banner] + sub_clips).set_audio(final_audio)
+    final.write_videofile(
+        "final_reel.mp4",
+        fps=24,
+        codec="libx264",
+        audio_codec="aac",
+        preset="veryfast",
+        ffmpeg_params=["-crf", "18", "-pix_fmt", "yuv420p"],
+        threads=4,
+    )
 
 
 if __name__ == "__main__":
